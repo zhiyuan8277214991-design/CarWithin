@@ -28,10 +28,18 @@ jobs:
 
       - name: Build (unsigned, arm64, iOS 15 target)
         run: |
+          set -o pipefail
           xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
             -configuration Release -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" \
-            -derivedDataPath build/source
+            -derivedDataPath build/source 2>&1 | tee xcodebuild-full.log
+
+      - name: Show compile errors on failure
+        if: failure()
+        run: |
+          grep -n -B2 -A2 "error:" xcodebuild-full.log | head -120 || echo "NO error: LINES FOUND"
+          echo ===TAIL===
+          tail -60 xcodebuild-full.log
 
       - name: Apply entitlements (ldid, for TrollStore)
         run: |
