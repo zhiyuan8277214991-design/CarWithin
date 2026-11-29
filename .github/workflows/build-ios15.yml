@@ -1,0 +1,63 @@
+name: Build CarWithin iOS15
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout (iOS15 patched source)
+        uses: actions/checkout@v4
+
+      - name: Stage MFi identity from official 1.0.6 IPA
+        run: |
+          curl -sL --retry 3 -o official.ipa "https://github.com/xmz28/CarWithin/releases/download/v1.0.6/CarWithin-1.0.6-unsigned.ipa"
+          test "$(stat -f%z official.ipa)" -gt 3000000 || (echo "official.ipa download failed" && exit 1)
+          unzip -q -o official.ipa -d official
+          mkdir -p App/BundledIdentity
+          APP=$(ls -d official/Payload/*.app)
+          cp "$APP/certificate.p7b" "$APP/leaf.cer" "$APP/private.x963" App/BundledIdentity/
+          ls -la App/BundledIdentity/
+
+      - name: Generate Xcode project
+        run: python3 Tools/generate_project.py
+
+      - name: Build (unsigned, arm64, iOS 15 target)
+        run: |
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+            -configuration Release -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" \
+            -derivedDataPath build/source
+
+      - name: Apply entitlements (ldid, for TrollStore)
+        run: |
+          brew install ldid
+          BIN="build/source/Build/Products/Release-iphoneos/TDSCarKit.app/TDSCarKit"
+          ldid -S"App/TDSCarKit.entitlements" "$BIN"
+          ldid -e "$BIN" | head -5
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R "build/source/Build/Products/Release-iphoneos/TDSCarKit.app" Payload/
+          zip -qry "CarWithin-iOS15-unsigned.ipa" Payload
+          ls -la CarWithin-iOS15-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-iOS15-unsigned
+          path: CarWithin-iOS15-unsigned.ipa
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create ios15-build "CarWithin-iOS15-unsigned.ipa" \
+            --title "CarWithin iOS15 兼容构建" \
+            --notes "基于官方 v1.0.6 源码，部署目标降级至 iOS 15.0，NavigationStack→NavigationView。MFi 身份取自官方 1.0.6 IPA。仅供 iOS 15 + TrollStore 用户。" \
+            --repo "$GITHUB_REPOSITORY"
